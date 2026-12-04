@@ -22,9 +22,13 @@ function fmtLeft(ms, t) {
   return `${m}m ${String(sec).padStart(2, '0')}s`;
 }
 
+const CATS = ['electronics', 'watches', 'collectibles', 'fashion', 'home', 'sports', 'vehicles', 'machinery', 'other'];
+const flag = (c) => ({ ES: '🇪🇸', US: '🇺🇸', MX: '🇲🇽', CO: '🇨🇴', BR: '🇧🇷', FR: '🇫🇷', AR: '🇦🇷', VN: '🇻🇳' }[c] || '🌐');
+
 export default function App() {
   const [, force] = useState(0);
   const [lang, setLang] = useState(() => { try { return localStorage.getItem('lang') || 'es'; } catch (e) { return 'es'; } });
+  const [region, setRegion] = useState('all');
   const [toast, setToast] = useState(null);
   const route = useHashRoute();
 
@@ -37,7 +41,7 @@ export default function App() {
 
   const t = useCallback((k, v) => {
     let str = (T[lang] && T[lang][k]) || T.es[k] || k;
-    if (v) Object.keys(v).forEach((key) => { str = str.split(`{${key}}`).join(key === 'amount' || key === 'need' || key === 'min' || key === 'net' || key === 'fee' ? money(v[key]) : v[key]); });
+    if (v) Object.keys(v).forEach((key) => { str = str.split(`{${key}}`).join(['amount', 'need', 'min', 'net', 'fee', 'price'].includes(key) ? money(v[key]) : v[key]); });
     return str;
   }, [lang]);
   const changeLang = (l) => { setLang(l); try { localStorage.setItem('lang', l); } catch (e) { /* */ } };
@@ -46,14 +50,17 @@ export default function App() {
 
   const s = S.load();
   const me = s.users.find((u) => u.id === S.currentUserId()) || null;
-  const ctx = { s, me, t, lang, flash, result, now: Date.now() };
+  const ctx = { s, me, t, lang, flash, result, now: Date.now(), region };
 
-  const parts = route.split('/').filter(Boolean);
+  const [path, qs] = route.split('?');
+  const params = new URLSearchParams(qs || '');
+  const parts = path.split('/').filter(Boolean);
   let page;
   switch (parts[0]) {
     case undefined: page = <Home {...ctx} />; break;
-    case 'auctions': page = <Listing {...ctx} type="auction" />; break;
-    case 'shop': page = <Listing {...ctx} type="fixed" />; break;
+    case 'explore': page = <Explore {...ctx} params={params} key={route} />; break;
+    case 'auctions': page = <Explore {...ctx} params={new URLSearchParams('type=auction')} key={route} />; break;
+    case 'shop': page = <Explore {...ctx} params={new URLSearchParams('type=fixed')} key={route} />; break;
     case 'stores': page = <Stores {...ctx} />; break;
     case 'store': page = <StorePage {...ctx} id={parts[1]} />; break;
     case 'product': page = <ProductPage {...ctx} id={parts[1]} />; break;
@@ -68,12 +75,16 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header {...ctx} route={route} changeLang={changeLang} />
+      <Header {...ctx} route={route} params={params} changeLang={changeLang} setRegion={setRegion} />
       <div className="demo-bar">{t('demoBar')}</div>
       <main className="container">{page}</main>
-      <footer className="footer container">
-        <div>© SubastaHub — {t('footer')}</div>
-        <button className="link" onClick={() => { if (confirm(t('resetConfirm'))) { S.resetDemo(); go('/'); } }}>{t('resetDemo')}</button>
+      <footer className="footer">
+        <div className="container fgrid">
+          <div><div className="logo light"><span className="logo-mark">S</span>SubastaHub</div><p className="muted small">{t('footer')}</p></div>
+          <div><b>{t('navExplore')}</b><a href="#/shop">{t('navShop')}</a><a href="#/auctions">{t('navAuctions')}</a><a href="#/stores">{t('navStores')}</a></div>
+          <div><b>{t('sellHere')}</b><a href="#/register">{t('openStore')}</a><a href="#/seller/plan">{t('plans')}</a></div>
+          <div><b>USDT</b><span className="muted small">Binance Pay · BEP20 · TRC20 · ERC20</span><button className="link" onClick={() => { if (confirm(t('resetConfirm'))) { S.resetDemo(); go('/'); } }}>{t('resetDemo')}</button></div>
+        </div>
       </footer>
       {toast && <div className={'toast ' + toast.kind}>{toast.msg}</div>}
     </div>
@@ -83,59 +94,72 @@ export default function App() {
 function NeedLogin({ t }) { return <div className="card center"><p>{t('needLogin')}</p><a className="btn" href="#/login">{t('login')}</a></div>; }
 
 // ---------------- header ----------------
-function Header({ s, me, t, lang, changeLang, route }) {
+function Header({ s, me, t, lang, changeLang, route, params, region, setRegion }) {
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [q, setQ] = useState(params.get('q') || '');
+  const [cat, setCat] = useState(params.get('cat') || 'all');
   const notes = me ? s.notices.filter((n) => n.userId === me.id) : [];
   const unread = notes.filter((n) => !n.read).length;
-  const act = (p) => (route === p || route.startsWith(p + '/') ? 'active' : '');
+  const search = (e) => { e.preventDefault(); const p = new URLSearchParams(); if (q) p.set('q', q); if (cat !== 'all') p.set('cat', cat); go('/explore?' + p.toString()); };
+  const act = (p) => (route === p || route.startsWith(p + '/') || route.startsWith(p + '?') ? 'active' : '');
   return (
     <header className="header">
+      <div className="topbar"><div className="container trow">
+        <span className="tb-green">🛡 {t('topCustody')}</span>
+        <div className="tb-right">
+          <select value={region} onChange={(e) => setRegion(e.target.value)} aria-label="region"><option value="all">🌐 Global ({t('all')})</option>{S.COUNTRIES.map((c) => <option key={c} value={c}>{flag(c)} {t('c_' + c)}</option>)}</select>
+          <select value={lang} onChange={(e) => changeLang(e.target.value)} aria-label="language">{LANGS.map((l) => <option key={l.code} value={l.code}>{l.flag} {l.name}</option>)}</select>
+        </div>
+      </div></div>
       <div className="container hrow">
-        <a href="#/" className="logo"><span className="logo-mark">S</span>SubastaHub</a>
-        <button className="burger" onClick={() => setMenu(!menu)} aria-label="menu">☰</button>
-        <nav className={'nav ' + (menu ? 'open' : '')} onClick={() => setMenu(false)}>
-          <a className={act('/auctions')} href="#/auctions">{t('navAuctions')}</a>
-          <a className={act('/shop')} href="#/shop">{t('navShop')}</a>
-          <a className={act('/stores')} href="#/stores">{t('navStores')}</a>
-          {me && me.role === 'seller' && <a className={act('/seller')} href="#/seller">{t('navSeller')}</a>}
-          {me && me.role === 'admin' && <a className={act('/admin')} href="#/admin">{t('navAdmin')}</a>}
-          {me && me.role !== 'admin' && <a className="mobile-only" href="#/wallet">{t('wallet')}</a>}
-          {me && me.role !== 'seller' && me.role !== 'admin' && <a className="mobile-only" href="#/account">{t('myAccount')}</a>}
-          {!me && <a className="mobile-only" href="#/register">{t('register')}</a>}
-          {me && <a className="mobile-only" href="#/" onClick={() => S.logout()}>{t('logout')}</a>}
-        </nav>
+        <a href="#/" className="logo"><span className="logo-mark">S</span><span>SubastaHub<small>GLOBAL COMMERCE &amp; AUCTIONS</small></span></a>
+        <form className="searchbar" onSubmit={search}>
+          <select value={cat} onChange={(e) => setCat(e.target.value)}><option value="all">{t('allCats')}</option>{CATS.map((c) => <option key={c} value={c}>{t('cat_' + c)}</option>)}</select>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('searchPh')} />
+          <button>🔍 <span>{t('searchBtn')}</span></button>
+        </form>
         <div className="hright">
-          <select className="lang" value={lang} onChange={(e) => changeLang(e.target.value)} aria-label="language">
-            {LANGS.map((l) => <option key={l.code} value={l.code}>{l.flag} {l.code.toUpperCase()}</option>)}
-          </select>
           {me ? (
             <>
-              {me.role !== 'admin' && <a href="#/wallet" className="wallet-pill" title={t('available')}>💰 {money(me.available)}</a>}
+              {me.role !== 'admin' && <a href="#/wallet" className="wallet-pill" title={t('available')}>◆ {money(me.available)}</a>}
               <div className="bell-wrap">
                 <button className="bell" onClick={() => { setOpen(!open); if (!open) S.markNoticesRead(me.id); }}>🔔{unread > 0 && <span className="badge">{unread}</span>}</button>
                 {open && (
                   <div className="dropdown" onClick={() => setOpen(false)}>
                     {notes.length === 0 && <div className="muted p">{t('noNotices')}</div>}
                     {notes.slice(0, 12).map((n) => (
-                      <a key={n.id} className="note" href={n.vars.pid ? '#/product/' + n.vars.pid : (me.role === 'seller' ? '#/seller/orders' : '#/account')}>
-                        {t(n.key, n.vars)}<small>{new Date(n.at).toLocaleTimeString()}</small>
-                      </a>
+                      <a key={n.id} className="note" href={n.vars.pid ? '#/product/' + n.vars.pid : (me.role === 'seller' ? '#/seller/orders' : '#/account')}>{t(n.key, n.vars)}<small>{new Date(n.at).toLocaleTimeString()}</small></a>
                     ))}
                   </div>
                 )}
               </div>
               <a href={me.role === 'admin' ? '#/admin' : me.role === 'seller' ? '#/seller' : '#/account'} className="avatar" title={me.name}>{me.name[0]}</a>
-              <button className="link small" onClick={() => { S.logout(); go('/'); }}>{t('logout')}</button>
+              <button className="link small hide-sm" onClick={() => { S.logout(); go('/'); }}>{t('logout')}</button>
             </>
           ) : (
             <>
-              <a className="btn ghost small" href="#/login">{t('login')}</a>
-              <a className="btn small" href="#/register">{t('register')}</a>
+              <a className="btn outline small" href="#/login">{t('login')}</a>
+              <a className="btn small hide-sm" href="#/register">{t('register')}</a>
             </>
           )}
+          <button className="burger" onClick={() => setMenu(!menu)} aria-label="menu">☰</button>
         </div>
       </div>
+      <div className="catbar"><div className={'container nav ' + (menu ? 'open' : '')} onClick={() => setMenu(false)}>
+        <a className={'pillnav ' + (route === '/' ? 'on' : '')} href="#/">{t('navExplore')}</a>
+        <a className={act('/shop')} href="#/shop">🏷 {t('navShopUp')}</a>
+        <a className={act('/auctions')} href="#/auctions">🔨 {t('navAuctionsUp')}</a>
+        <a className={act('/stores')} href="#/stores">🏪 {t('navStores')}</a>
+        {me && me.role === 'seller' && <a className={'hl ' + act('/seller')} href="#/seller">{t('navSeller')}</a>}
+        {me && me.role === 'admin' && <a className={'hl ' + act('/admin')} href="#/admin">{t('navAdmin')}</a>}
+        <span className="sep" />
+        {['electronics', 'watches', 'machinery', 'vehicles', 'home', 'fashion'].map((c) => <a key={c} className="catlink" href={'#/explore?cat=' + c}>{t('cat_' + c)}</a>)}
+        {me && me.role !== 'admin' && <a className="mobile-only" href="#/wallet">{t('wallet')}</a>}
+        {me && me.role === 'buyer' && <a className="mobile-only" href="#/account">{t('myAccount')}</a>}
+        {!me && <a className="mobile-only" href="#/register">{t('register')}</a>}
+        {me && <a className="mobile-only" href="#/" onClick={() => S.logout()}>{t('logout')}</a>}
+      </div></div>
     </header>
   );
 }
@@ -143,26 +167,36 @@ function Header({ s, me, t, lang, changeLang, route }) {
 // ---------------- cards ----------------
 function Thumb({ p, s, big }) {
   const st = s.stores.find((x) => x.id === p.storeId);
-  if (p.image) return <div className={'thumb ' + (big ? 'big' : '')}><img src={p.image} alt="" /></div>;
+  if (p.image) return <div className={'thumb ' + (big ? 'big' : '')}><img src={p.image} alt={p.title} loading="lazy" /></div>;
   return <div className={'thumb ' + (big ? 'big' : '')} style={{ background: `linear-gradient(135deg, ${st ? st.color : '#334155'}22, ${st ? st.color : '#334155'}55)` }}><span>{p.icon}</span></div>;
 }
-function ProductCard({ p, s, t, now }) {
+function ProductCard({ p, s, t, now, me, result }) {
   const st = s.stores.find((x) => x.id === p.storeId);
   const left = p.endsAt - now;
+  const leader = p.leaderId && s.users.find((u) => u.id === p.leaderId);
+  const quickBid = (e) => { e.preventDefault(); if (!me) return go('/login'); result(S.placeBid(p.id, me.id, S.minNextBid(p)), t('bidOk', { amount: S.minNextBid(p) })); };
+  const live = p.type === 'auction' && p.status === 'active';
   return (
-    <a className="pcard" href={'#/product/' + p.id}>
-      <Thumb p={p} s={s} />
-      {p.type === 'auction' ? (
-        <span className={'tag ' + (p.status !== 'active' ? 'gray' : left < 5 * 60e3 ? 'red' : 'blue')}>{p.status === 'active' ? '⏱ ' + fmtLeft(left, t) : t('ended')}</span>
-      ) : <span className="tag green">{t('buyNowTag')}</span>}
+    <a className={'pcard ' + (S.isFeatured(p) ? 'feat' : '')} href={'#/product/' + p.id}>
+      <div className="pimg">
+        <Thumb p={p} s={s} />
+        {p.type === 'auction' ? <span className={'timer ' + (live && left < 5 * 60e3 ? 'red' : '')}>🕒 {live ? fmtLeft(left, t) : t('ended')}</span> : null}
+        <span className={'ribbon ' + (p.type === 'auction' ? 'blue' : 'green')}>{p.type === 'auction' ? (live ? t('liveAuction') : t('ended')) : t('buyNowTag')}</span>
+        {S.isFeatured(p) && <span className="star">★ {t('featured')}</span>}
+      </div>
       <div className="pbody">
+        <div className="storeline"><span>🏬 {st && st.name}{st && st.verified ? ' ✔' : ''}</span><span className="muted">{st && t('c_' + st.country)}</span></div>
         <div className="ptitle">{p.title}</div>
-        <div className="muted small">{st && st.name}</div>
+        <div className="muted small clamp">{p.description}</div>
         {p.type === 'auction' ? (
-          <div className="prow"><div><div className="muted xs">{p.bids.length ? t('currentBid') : t('startPrice')}</div><b>{money(p.bids.length ? p.currentBid : p.startPrice)}</b></div><div className="muted xs">{p.bids.length} {t('bids')}</div></div>
+          <div className="bidbox">
+            <div><div className="muted xs">{p.bids.length ? t('currentBid') : t('startPrice')}</div><div className="mono">{money(p.bids.length ? p.currentBid : p.startPrice)}</div>{leader && <div className="leader">{t('leader')}: {mask(leader.name)}</div>}</div>
+            <div className="right"><div className="muted xs">{t('minOffer')}</div><div className="mono blue">{money(S.minNextBid(p))}</div><div className="muted xs">+{p.increment} USDT inc.</div></div>
+          </div>
         ) : (
-          <div className="prow"><div><div className="muted xs">{t('price')}</div><b>{money(p.price)}</b></div><div className="muted xs">{p.stock} {t('inStock')}</div></div>
+          <div className="bidbox"><div><div className="muted xs">{t('price')}</div><div className="mono">{money(p.price)}</div></div><div className="right"><div className="muted xs">{t('condition')}</div><div className="small">{t('cond_' + (p.condition || 'new'))} · {p.stock} {t('inStock')}</div></div></div>
         )}
+        {live ? <button className="btn dark full" onClick={quickBid}>🔨 {t('bidNow')}</button> : p.type === 'fixed' && p.status === 'active' ? <span className="btn dark full">🛒 {t('viewBuy')}</span> : null}
       </div>
     </a>
   );
@@ -170,69 +204,99 @@ function ProductCard({ p, s, t, now }) {
 
 // ---------------- pages ----------------
 function Home(ctx) {
-  const { s, t, now } = ctx;
-  const auctions = s.products.filter((p) => p.type === 'auction' && p.status === 'active').sort((a, b) => a.endsAt - b.endsAt);
-  const fixed = s.products.filter((p) => p.type === 'fixed' && p.status === 'active');
+  const { s, t, region } = ctx;
+  const inRegion = (p) => region === 'all' || (s.stores.find((x) => x.id === p.storeId) || {}).country === region;
+  const active = s.products.filter((p) => p.status === 'active' && inRegion(p));
+  const auctions = active.filter((p) => p.type === 'auction').sort((a, b) => (S.isFeatured(b) - S.isFeatured(a)) || a.endsAt - b.endsAt);
+  const fixed = active.filter((p) => p.type === 'fixed').sort((a, b) => S.isFeatured(b) - S.isFeatured(a));
   return (
     <>
       <section className="hero">
         <div>
-          <h1>{t('heroTitle')}</h1>
+          <h1>{t('heroTitleA')} <span>{t('heroTitleB')}</span></h1>
           <p>{t('heroSub')}</p>
-          <div className="row gap">
-            <a className="btn big" href="#/auctions">{t('seeAuctions')}</a>
-            <a className="btn ghost big" href="#/register">{t('sellHere')}</a>
+          <div className="row gap wrap">
+            <a className="btn big" href="#/shop">{t('exploreDirect')} ({fixed.length})</a>
+            <a className="btn white big" href="#/auctions">{t('seeLiveAuctions')} ({auctions.length})</a>
           </div>
         </div>
-        <div className="hero-card">
-          <div className="muted xs">{t('howTitle')}</div>
-          <ol className="steps">
-            <li><b>1.</b> {t('how1')}</li>
-            <li><b>2.</b> {t('how2')}</li>
-            <li><b>3.</b> {t('how3')}</li>
-            <li><b>4.</b> {t('how4')}</li>
-          </ol>
-          <div className="binance">◆ Binance Pay · USDT</div>
+        <div className="hero-side">
+          <div className="hstat"><span>{t('activeStores')}</span><b>{s.stores.length}</b></div>
+          <div className="hstat"><span>{t('liveAuctions')}</span><b>{auctions.length}</b></div>
+          <div className="onchain">🔒 {t('onchainNote')}</div>
         </div>
       </section>
-      <SectionTitle title={t('endingSoon')} link="#/auctions" t={t} />
-      <div className="grid">{auctions.slice(0, 8).map((p) => <ProductCard key={p.id} p={p} {...ctx} now={now} />)}</div>
-      <SectionTitle title={t('buyNow')} link="#/shop" t={t} />
-      <div className="grid">{fixed.slice(0, 8).map((p) => <ProductCard key={p.id} p={p} {...ctx} />)}</div>
+      <div className="explore">
+        <Filters {...ctx} f={{}} onChange={(f) => { const p = new URLSearchParams(); Object.entries(f).forEach(([k, v]) => v && v !== 'all' && p.set(k, v)); go('/explore?' + p.toString()); }} />
+        <div>
+          <SectionTitle title={<><span className="dot" />{t('endingSoon')}</>} sub={t('endingSoonSub')} link="#/auctions" t={t} />
+          <div className="grid g2">{auctions.slice(0, 4).map((p) => <ProductCard key={p.id} p={p} {...ctx} />)}</div>
+          <SectionTitle title={t('buyNow')} link="#/shop" t={t} />
+          <div className="grid g3">{fixed.slice(0, 6).map((p) => <ProductCard key={p.id} p={p} {...ctx} />)}</div>
+        </div>
+      </div>
       <SectionTitle title={t('navStores')} link="#/stores" t={t} />
       <div className="grid stores">{s.stores.map((st) => <StoreCard key={st.id} st={st} s={s} t={t} />)}</div>
     </>
   );
 }
-function SectionTitle({ title, link, t }) { return <div className="sectitle"><h2>{title}</h2>{link && <a href={link}>{t('seeAll')} →</a>}</div>; }
+function SectionTitle({ title, sub, link, t }) { return <div className="sectitle"><div><h2>{title}</h2>{sub && <div className="muted small">{sub}</div>}</div>{link && <a href={link}>{t('seeAll')} →</a>}</div>; }
 function StoreCard({ st, s, t }) {
   const count = s.products.filter((p) => p.storeId === st.id && p.status === 'active').length;
-  const owner = s.users.find((u) => u.id === st.ownerId);
   return (
     <a className="scard" href={'#/store/' + st.id}>
       <div className="sicon" style={{ background: st.color }}>{st.icon}</div>
-      <div><b>{st.name}</b><div className="muted small">{owner && owner.name} · {count} {t('listings')}</div></div>
+      <div><b>{st.name}{st.verified ? ' ✔' : ''}</b><div className="muted small">{flag(st.country)} {t('c_' + st.country)} · {count} {t('listings')}</div></div>
     </a>
   );
 }
 
-function Listing(ctx) {
-  const { s, t, type } = ctx;
-  const [q, setQ] = useState(''); const [cat, setCat] = useState('all');
-  const list = s.products.filter((p) => p.type === type && p.status === 'active' && (cat === 'all' || p.category === cat) && p.title.toLowerCase().includes(q.toLowerCase()))
-    .sort((a, b) => (type === 'auction' ? a.endsAt - b.endsAt : b.createdAt - a.createdAt));
+function Filters({ s, t, f, onChange }) {
+  const [x, setX] = useState({ cat: 'all', store: 'all', country: 'all', cond: 'all', type: 'all', min: '', max: '', feat: '', ...f });
+  const set = (k, v) => { const n = { ...x, [k]: v }; setX(n); onChange(n); };
   return (
-    <>
-      <h1>{type === 'auction' ? t('navAuctions') : t('navShop')}</h1>
-      <div className="filters">
-        <input placeholder={t('search')} value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={cat} onChange={(e) => setCat(e.target.value)}>
-          <option value="all">{t('allCats')}</option>
-          {['electronics', 'collectibles', 'fashion', 'home', 'sports', 'other'].map((c) => <option key={c} value={c}>{t('cat_' + c)}</option>)}
-        </select>
+    <aside className="filters-box">
+      <div className="row between"><b>☰ {t('advFilters')}</b><button className="link blue" onClick={() => { const n = { cat: 'all', store: 'all', country: 'all', cond: 'all', type: 'all', min: '', max: '', feat: '' }; setX(n); onChange(n); }}>{t('clear')}</button></div>
+      <label>{t('category')}<select value={x.cat} onChange={(e) => set('cat', e.target.value)}><option value="all">{t('allCats')}</option>{CATS.map((c) => <option key={c} value={c}>{t('cat_' + c)}</option>)}</select></label>
+      <label>{t('type')}<select value={x.type} onChange={(e) => set('type', e.target.value)}><option value="all">{t('all')}</option><option value="auction">{t('kindAuction')}</option><option value="fixed">{t('kindFixed')}</option></select></label>
+      <label>{t('storeSeller')}<select value={x.store} onChange={(e) => set('store', e.target.value)}><option value="all">{t('allStores')}</option>{s.stores.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}</select></label>
+      <label>{t('countryOrigin')}<select value={x.country} onChange={(e) => set('country', e.target.value)}><option value="all">{t('allCountries')}</option>{S.COUNTRIES.map((c) => <option key={c} value={c}>{flag(c)} {t('c_' + c)}</option>)}</select></label>
+      <div className="lbl">{t('condition')}</div>
+      <div className="seg">{['all', 'new', 'used'].map((c) => <button key={c} className={x.cond === c ? 'on' : ''} onClick={() => set('cond', c)}>{c === 'all' ? t('all') : t('cond_' + c)}</button>)}</div>
+      <div className="lbl">{t('priceRange')} (USDT)</div>
+      <div className="two tight"><input placeholder="Min" type="number" value={x.min} onChange={(e) => set('min', e.target.value)} /><input placeholder="Max" type="number" value={x.max} onChange={(e) => set('max', e.target.value)} /></div>
+      <label className="check"><input type="checkbox" checked={!!x.feat} onChange={(e) => set('feat', e.target.checked ? '1' : '')} /> {t('onlyFeatured')}</label>
+    </aside>
+  );
+}
+
+function Explore(ctx) {
+  const { s, t, params, region } = ctx;
+  const init = Object.fromEntries(params.entries());
+  const [f, setF] = useState({ cat: 'all', store: 'all', country: 'all', cond: 'all', type: 'all', min: '', max: '', feat: '', ...init });
+  const [sort, setSort] = useState(init.type === 'auction' ? 'ending' : 'featured');
+  const q = (init.q || '').toLowerCase();
+  const storeOf = (p) => s.stores.find((x) => x.id === p.storeId) || {};
+  const priceOf = (p) => (p.type === 'auction' ? (p.bids.length ? p.currentBid : p.startPrice) : p.price);
+  let list = s.products.filter((p) => p.status === 'active'
+    && (!q || (p.title + ' ' + p.description + ' ' + storeOf(p).name).toLowerCase().includes(q))
+    && (f.cat === 'all' || p.category === f.cat) && (f.type === 'all' || p.type === f.type)
+    && (f.store === 'all' || p.storeId === f.store) && (f.country === 'all' || storeOf(p).country === f.country)
+    && (region === 'all' || storeOf(p).country === region)
+    && (f.cond === 'all' || (p.condition || 'new') === f.cond)
+    && (!f.min || priceOf(p) >= Number(f.min)) && (!f.max || priceOf(p) <= Number(f.max)) && (!f.feat || S.isFeatured(p)));
+  const sorters = { featured: (a, b) => S.isFeatured(b) - S.isFeatured(a) || b.createdAt - a.createdAt, ending: (a, b) => (a.endsAt || 9e15) - (b.endsAt || 9e15), priceUp: (a, b) => priceOf(a) - priceOf(b), priceDown: (a, b) => priceOf(b) - priceOf(a) };
+  list = list.sort(sorters[sort]);
+  const title = f.type === 'auction' ? t('navAuctions') : f.type === 'fixed' ? t('navShop') : q ? `${t('resultsFor')} "${init.q}"` : t('navExplore');
+  return (
+    <div className="explore mt">
+      <Filters {...ctx} f={f} onChange={setF} />
+      <div>
+        <div className="row between wrap gap"><div><h1 className="m0">{title}</h1><div className="muted small">{list.length} {t('results')}</div></div>
+          <select className="sortsel" value={sort} onChange={(e) => setSort(e.target.value)}><option value="featured">{t('sortFeatured')}</option><option value="ending">{t('sortEnding')}</option><option value="priceUp">{t('sortPriceUp')}</option><option value="priceDown">{t('sortPriceDown')}</option></select></div>
+        {list.length === 0 ? <div className="card center muted mt">{t('nothing')}</div> : <div className="grid g3 mt">{list.map((p) => <ProductCard key={p.id} p={p} {...ctx} />)}</div>}
       </div>
-      {list.length === 0 ? <div className="card center muted">{t('nothing')}</div> : <div className="grid">{list.map((p) => <ProductCard key={p.id} p={p} {...ctx} />)}</div>}
-    </>
+    </div>
   );
 }
 
@@ -249,9 +313,9 @@ function StorePage(ctx) {
     <>
       <div className="storehead" style={{ borderColor: st.color }}>
         <div className="sicon lg" style={{ background: st.color }}>{st.icon}</div>
-        <div><h1>{st.name}</h1><p className="muted">{st.description || '—'}</p><div className="small">{items.length} {t('listings')} · {sold} {t('completedSales')} · ⭐ 4.9</div></div>
+        <div><h1>{st.name}{st.verified ? <span className="verified">✔ {t('verified')}</span> : null}</h1><p className="muted">{st.description || '—'}</p><div className="small">{flag(st.country)} {t('c_' + st.country)} · {items.length} {t('listings')} · {sold} {t('completedSales')} · ⭐ 4.9</div></div>
       </div>
-      <div className="grid">{items.map((p) => <ProductCard key={p.id} p={p} {...ctx} />)}</div>
+      <div className="grid g4">{items.map((p) => <ProductCard key={p.id} p={p} {...ctx} />)}</div>
     </>
   );
 }
@@ -284,8 +348,9 @@ function ProductPage(ctx) {
     <div className="pdp">
       <div><Thumb p={p} s={s} big /></div>
       <div>
-        <a className="muted small" href={'#/store/' + st.id}>{st.icon} {st.name}</a>
+        <a className="muted small" href={'#/store/' + st.id}>🏬 {st.name}{st.verified ? ' ✔' : ''} · {flag(st.country)} {t('c_' + st.country)}</a>
         <h1 className="mt0">{p.title}</h1>
+        <div className="row gap wrap small"><span className="pill">{t('cond_' + (p.condition || 'new'))}</span><span className="pill">{t('cat_' + p.category)}</span>{S.isFeatured(p) && <span className="pill o-paid">★ {t('featured')}</span>}</div>
         <p className="muted">{p.description}</p>
         {p.type === 'auction' ? (
           <div className="card">
@@ -368,7 +433,7 @@ function Login({ t, result }) {
 }
 
 function Register({ t, result }) {
-  const [f, setF] = useState({ name: '', email: '', password: '', role: 'buyer', storeName: '' });
+  const [f, setF] = useState({ name: '', email: '', password: '', role: 'buyer', storeName: '', country: 'ES' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const submit = (e) => { e.preventDefault(); const r = S.register(f); if (result(r, t('welcome'))) go(f.role === 'seller' ? '/seller' : '/wallet'); };
   return (
@@ -387,6 +452,7 @@ function Register({ t, result }) {
           <label>{t('email')}<input type="email" value={f.email} onChange={set('email')} /></label>
           <label>{t('password')}<input type="password" value={f.password} onChange={set('password')} /></label>
           {f.role === 'seller' && <label>{t('storeName')}<input value={f.storeName} onChange={set('storeName')} /></label>}
+          <label>{t('country')}<select value={f.country} onChange={set('country')}>{S.COUNTRIES.map((c) => <option key={c} value={c}>{flag(c)} {t('c_' + c)}</option>)}</select></label>
           <button className="btn full">{t('createAccount')}</button>
         </form>
       </div>
@@ -529,13 +595,13 @@ function SellerPanel(ctx) {
   return (
     <>
       <div className="row between wrap"><h1>{t('navSeller')} — {store.name}</h1><a className="btn" href="#/seller/new">+ {t('newProduct')}</a></div>
-      <Tabs base="seller" tab={tab} t={t} items={[['overview', 'overview'], ['products', 'myProducts'], ['new', 'newProduct'], ['orders', 'sales'], ['store', 'myStore']]} />
+      <Tabs base="seller" tab={tab} t={t} items={[['overview', 'overview'], ['products', 'myProducts'], ['new', 'newProduct'], ['orders', 'sales'], ['plan', 'plans'], ['store', 'myStore']]} />
       {tab === 'overview' && (<>
         <div className="stats">
           <Stat label={t('activeListings')} value={mine.filter((p) => p.status === 'active').length} />
           <Stat label={t('liveAuctions')} value={mine.filter((p) => p.type === 'auction' && p.status === 'active').length} />
           <Stat label={t('pendingEscrow')} value={money(pending.reduce((a, o) => a + o.amount, 0))} hint={t('pendingEscrowHint')} />
-          <Stat label={t('earned')} value={money(earned)} accent hint={t('commissionHint', { pct: s.settings.commissionPct })} />
+          <Stat label={t('earned')} value={money(earned)} accent hint={t('commissionHint', { pct: `${t('kindFixed')} ${s.settings.commissionPct}% · ${t('kindAuction')} ${s.settings.auctionCommissionPct}%` })} />
         </div>
         <div className="card"><h3>{t('liveAuctions')}</h3><SellerProducts list={mine.filter((p) => p.type === 'auction' && p.status === 'active')} {...ctx} /></div>
         <div className="card"><h3>{t('toShip')}</h3><OrdersTable orders={orders.filter((o) => o.status === 'paid')} s={s} t={t} showBuyer actions={(o) => <ShipBtn o={o} {...ctx} />} /></div>
@@ -544,13 +610,14 @@ function SellerPanel(ctx) {
       {tab === 'new' && <NewProduct {...ctx} />}
       {tab === 'orders' && <div className="card"><OrdersTable orders={orders} s={s} t={t} showBuyer actions={(o) => o.status === 'paid' && <ShipBtn o={o} {...ctx} />} /></div>}
       {tab === 'store' && <StoreEdit store={store} {...ctx} />}
+      {tab === 'plan' && <PlanPage store={store} {...ctx} />}
     </>
   );
 }
 function ShipBtn({ o, me, t, result }) {
   return <button className="btn small" onClick={() => { const tr = prompt(t('trackingPrompt'), 'DHL 12345678'); if (tr !== null) result(S.markShipped(o.id, me.id, tr), t('shippedOk')); }}>{t('markShipped')}</button>;
 }
-function SellerProducts({ list, s, t, now, result }) {
+function SellerProducts({ list, s, t, now, result, me }) {
   if (!list.length) return <div className="muted">{t('nothing')}</div>;
   const nm = (id) => (s.users.find((u) => u.id === id) || {}).name;
   return (
@@ -559,12 +626,12 @@ function SellerProducts({ list, s, t, now, result }) {
         <tr key={p.id}><td><a href={'#/product/' + p.id}>{p.title}</a></td><td>{t(p.type === 'auction' ? 'kindAuction' : 'kindFixed')}</td>
           <td className="nowrap">{p.type === 'auction' ? <>{money(p.bids.length ? p.currentBid : p.startPrice)}<div className="muted xs">{p.bids.length} {t('bids')}{p.leaderId ? ' · ' + mask(nm(p.leaderId)) : ''}</div></> : <>{money(p.price)}<div className="muted xs">{p.stock} {t('inStock')}</div></>}</td>
           <td className="nowrap">{p.status === 'active' ? (p.type === 'auction' ? '⏱ ' + fmtLeft(p.endsAt - now, t) : t('os_active')) : t('st_' + p.status)}</td>
-          <td>{p.status === 'active' && <button className="btn ghost small" onClick={() => { if (confirm(t('removeConfirm'))) result(S.removeProduct(p.id), t('removed')); }}>{t('remove')}</button>}</td></tr>
+          <td className="nowrap">{p.status === 'active' && <>{S.isFeatured(p) ? <span className="pill o-paid">★ {t('featured')}</span> : <button className="btn small gold" onClick={() => result(S.featureProduct(me.id, p.id), t('featuredOk'))}>★ {t('featureFor', { price: s.settings.featuredPrice })}</button>} <button className="btn ghost small" onClick={() => { if (confirm(t('removeConfirm'))) result(S.removeProduct(p.id), t('removed')); }}>{t('remove')}</button></>}</td></tr>
       ))}</tbody></table></div>
   );
 }
 function NewProduct({ me, t, result }) {
-  const [f, setF] = useState({ title: '', description: '', category: 'electronics', type: 'auction', startPrice: '', increment: '5', minutes: '10', price: '', stock: '1', image: null });
+  const [f, setF] = useState({ title: '', description: '', category: 'electronics', type: 'auction', startPrice: '', increment: '5', minutes: '10', price: '', stock: '1', image: null, condition: 'new' });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const onImg = (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -581,7 +648,8 @@ function NewProduct({ me, t, result }) {
       <label>{t('title')}<input value={f.title} onChange={set('title')} /></label>
       <label>{t('description')}<textarea rows="3" value={f.description} onChange={set('description')} /></label>
       <div className="two">
-        <label>{t('category')}<select value={f.category} onChange={set('category')}>{['electronics', 'collectibles', 'fashion', 'home', 'sports', 'other'].map((c) => <option key={c} value={c}>{t('cat_' + c)}</option>)}</select></label>
+        <label>{t('category')}<select value={f.category} onChange={set('category')}>{CATS.map((c) => <option key={c} value={c}>{t('cat_' + c)}</option>)}</select></label>
+        <label>{t('condition')}<select value={f.condition} onChange={set('condition')}><option value="new">{t('cond_new')}</option><option value="used">{t('cond_used')}</option></select></label>
         <label>{t('photo')}<input type="file" accept="image/*" onChange={onImg} /></label>
       </div>
       {f.image && <img src={f.image} alt="" className="preview" />}
@@ -602,10 +670,11 @@ function NewProduct({ me, t, result }) {
   );
 }
 function StoreEdit({ store, t, result }) {
-  const [f, setF] = useState({ name: store.name, description: store.description, color: store.color, icon: store.icon });
+  const [f, setF] = useState({ name: store.name, description: store.description, color: store.color, icon: store.icon, country: store.country || 'ES' });
   return (
     <form className="card form" onSubmit={(e) => { e.preventDefault(); result(S.updateStore(store.id, f), t('saved')); }}>
       <label>{t('storeName')}<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+      <label>{t('country')}<select value={f.country} onChange={(e) => setF({ ...f, country: e.target.value })}>{S.COUNTRIES.map((c) => <option key={c} value={c}>{flag(c)} {t('c_' + c)}</option>)}</select></label>
       <label>{t('description')}<textarea rows="3" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
       <div className="two">
         <label>{t('color')}<input type="color" value={f.color} onChange={(e) => setF({ ...f, color: e.target.value })} /></label>
@@ -622,7 +691,7 @@ function AdminPanel(ctx) {
   const humans = s.users.filter((u) => !u.bot);
   const gmv = s.orders.filter((o) => o.status !== 'refunded').reduce((a, o) => a + o.amount, 0);
   const escrow = s.orders.filter((o) => ['paid', 'shipped'].includes(o.status)).reduce((a, o) => a + o.amount, 0);
-  const [cfg, setCfg] = useState({ commissionPct: s.settings.commissionPct, withdrawFeePct: s.settings.withdrawFeePct });
+  const [cfg, setCfg] = useState({ ...s.settings });
   const nm = (id) => (s.users.find((u) => u.id === id) || {}).name;
   return (
     <>
@@ -634,8 +703,14 @@ function AdminPanel(ctx) {
           <Stat label={t('liveAuctions')} value={s.products.filter((p) => p.type === 'auction' && p.status === 'active').length} />
           <Stat label={t('gmv')} value={money(gmv)} />
           <Stat label={t('inEscrow')} value={money(escrow)} />
+        </div>
+        <h3 className="mt">{t('platformRevenue')}: {money((s.platform.commission || 0) + (s.platform.auctionCommission || 0) + (s.platform.withdrawFees || 0) + (s.platform.subscriptions || 0) + (s.platform.featured || 0))}</h3>
+        <div className="stats">
           <Stat label={t('commissionEarned')} value={money(s.platform.commission)} accent hint={`${s.settings.commissionPct}%`} />
+          <Stat label={t('auctionCommissions')} value={money(s.platform.auctionCommission)} accent hint={`${s.settings.auctionCommissionPct}%`} />
           <Stat label={t('withdrawFees')} value={money(s.platform.withdrawFees)} accent hint={`${s.settings.withdrawFeePct}%`} />
+          <Stat label={t('subscriptions')} value={money(s.platform.subscriptions)} accent hint={`Pro ${s.settings.planPro} · Premium ${s.settings.planPremium}`} />
+          <Stat label={t('featuredRevenue')} value={money(s.platform.featured)} accent hint={`${s.settings.featuredPrice} USDT / 7d`} />
         </div>
         <div className="card"><h3>{t('latestTx')}</h3><TxTable txs={s.txs.slice(0, 12)} users={s.users} t={t} /></div>
       </>)}
@@ -660,13 +735,40 @@ function AdminPanel(ctx) {
       {tab === 'settings' && (
         <form className="card form" onSubmit={(e) => { e.preventDefault(); result(S.setSettings(cfg), t('saved')); }}>
           <div className="two">
-            <label>{t('salesCommission')} (%)<input type="number" step="0.1" value={cfg.commissionPct} onChange={(e) => setCfg({ ...cfg, commissionPct: e.target.value })} /></label>
-            <label>{t('withdrawFee')} (%)<input type="number" step="0.1" value={cfg.withdrawFeePct} onChange={(e) => setCfg({ ...cfg, withdrawFeePct: e.target.value })} /></label>
+            {[['commissionPct', 'salesCommission', '%'], ['auctionCommissionPct', 'auctionCommission', '%'], ['withdrawFeePct', 'withdrawFee', '%'], ['featuredPrice', 'featuredPriceL', 'USDT'], ['planPro', 'planProL', 'USDT'], ['planPremium', 'planPremiumL', 'USDT']].map(([k, l, u]) => (
+              <label key={k}>{t(l)} ({u})<input type="number" step="0.1" value={cfg[k]} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} /></label>
+            ))}
           </div>
           <p className="muted small">{t('settingsNote')}</p>
           <button className="btn">{t('save')}</button>
         </form>
       )}
+    </>
+  );
+}
+
+function PlanPage({ store, s, me, t, result }) {
+  const cur = store.plan && (!store.planUntil || store.planUntil > Date.now()) ? store.plan : 'free';
+  const plans = [
+    ['free', 0, ['planF1', 'planF2']],
+    ['pro', s.settings.planPro, ['planP1', 'planP2', 'planP3']],
+    ['premium', s.settings.planPremium, ['planX1', 'planX2', 'planX3', 'planX4']],
+  ];
+  return (
+    <>
+      <p className="muted">{t('plansSub')}</p>
+      <div className="plans">
+        {plans.map(([k, price, feats]) => (
+          <div key={k} className={'plan ' + (k === 'premium' ? 'best' : '') + (cur === k ? ' cur' : '')}>
+            <div className="pname">{k.toUpperCase()}</div>
+            <div className="pprice">{price ? price + ' USDT' : t('free')}<small>{price ? ' / ' + t('month') : ''}</small></div>
+            <ul>{feats.map((f) => <li key={f}>✔ {t(f)}</li>)}</ul>
+            {cur === k ? <div className="pill leading">{t('currentPlan')}{store.planUntil && k !== 'free' ? ' · ' + new Date(store.planUntil).toLocaleDateString() : ''}</div>
+              : k !== 'free' && <button className="btn full" onClick={() => result(S.subscribePlan(me.id, k), t('planOk'))}>{t('subscribe')}</button>}
+          </div>
+        ))}
+      </div>
+      <div className="muted xs mt">{t('planPayNote')}</div>
     </>
   );
 }

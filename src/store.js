@@ -3,49 +3,68 @@
 // and is pushed to browsers over WebSockets. In this demo it runs in the browser and
 // syncs between open tabs, so you can test bidding from two tabs as two different users.
 
-const KEY = 'subastahub_demo_v1';
+const KEY = 'subastahub_demo_v2';
 const SESSION = 'subastahub_session';
 const MIN = 60 * 1000;
+const DAY = 24 * 60 * MIN;
 
 const uid = (p) => p + Math.random().toString(36).slice(2, 9);
 export const round2 = (n) => Math.round(n * 100) / 100;
 
+export const PLANS = { free: { limit: 5 }, pro: { limit: 50 }, premium: { limit: 100000 } };
+export const COUNTRIES = ['ES', 'US', 'MX', 'CO', 'BR', 'FR', 'AR', 'VN'];
+
 function seed() {
   const now = Date.now();
+  const U = (o) => ({ held: 0, active: true, createdAt: now, ...o });
   const users = [
-    { id: 'u_admin', name: 'Administrador', email: 'admin@demo.com', password: 'admin123', role: 'admin', available: 0, held: 0, active: true, createdAt: now },
-    { id: 'u_seller1', name: 'Laura Gómez', email: 'vendedor@demo.com', password: 'demo123', role: 'seller', storeId: 's_tecno', available: 120, held: 0, active: true, createdAt: now },
-    { id: 'u_seller2', name: 'Marc Dubois', email: 'vintage@demo.com', password: 'demo123', role: 'seller', storeId: 's_vintage', available: 0, held: 0, active: true, createdAt: now },
-    { id: 'u_buyer1', name: 'Pedro Ruiz', email: 'comprador@demo.com', password: 'demo123', role: 'buyer', available: 500, held: 0, active: true, createdAt: now },
-    { id: 'u_buyer2', name: 'Ana Souza', email: 'comprador2@demo.com', password: 'demo123', role: 'buyer', available: 500, held: 0, active: true, createdAt: now },
-    { id: 'u_bot1', name: 'Carlos M.', email: 'carlos@demo.com', password: 'x', role: 'buyer', available: 5000, held: 0, active: true, bot: true, createdAt: now },
-    { id: 'u_bot2', name: 'Julie R.', email: 'julie@demo.com', password: 'x', role: 'buyer', available: 5000, held: 0, active: true, bot: true, createdAt: now },
+    U({ id: 'u_admin', name: 'Administrador', email: 'admin@demo.com', password: 'admin123', role: 'admin', available: 0 }),
+    U({ id: 'u_seller1', name: 'Laura Gómez', email: 'vendedor@demo.com', password: 'demo123', role: 'seller', storeId: 's_tecno', available: 150 }),
+    U({ id: 'u_seller2', name: 'Marc Dubois', email: 'vintage@demo.com', password: 'demo123', role: 'seller', storeId: 's_geneva', available: 0 }),
+    U({ id: 'u_seller3', name: 'Rafael Lima', email: 'urban@demo.com', password: 'demo123', role: 'seller', storeId: 's_urban', available: 0 }),
+    U({ id: 'u_buyer1', name: 'Pedro Ruiz', email: 'comprador@demo.com', password: 'demo123', role: 'buyer', available: 2500 }),
+    U({ id: 'u_buyer2', name: 'Ana Souza', email: 'comprador2@demo.com', password: 'demo123', role: 'buyer', available: 2500 }),
+    U({ id: 'u_bot1', name: 'Santiago Morales', email: 'santiago@demo.com', password: 'x', role: 'buyer', available: 50000, bot: true }),
+    U({ id: 'u_bot2', name: 'Julie Roux', email: 'julie@demo.com', password: 'x', role: 'buyer', available: 50000, bot: true }),
   ];
   const stores = [
-    { id: 's_tecno', ownerId: 'u_seller1', name: 'TecnoShop', description: 'Electrónica nueva y reacondicionada con garantía.', color: '#2563eb', icon: '💻' },
-    { id: 's_vintage', ownerId: 'u_seller2', name: 'Vintage House', description: 'Relojes, cámaras y objetos de colección.', color: '#b45309', icon: '⌚' },
+    { id: 's_tecno', ownerId: 'u_seller1', name: 'TechNova Official Store', description: 'Electrónica nueva y reacondicionada con garantía internacional.', color: '#2563eb', icon: '💻', country: 'US', plan: 'premium', planUntil: now + 25 * DAY, verified: true },
+    { id: 's_geneva', ownerId: 'u_seller2', name: 'Geneva Vault Auctions', description: 'Relojería, joyería y objetos de colección certificados.', color: '#b45309', icon: '⌚', country: 'ES', plan: 'pro', planUntil: now + 12 * DAY, verified: true },
+    { id: 's_urban', ownerId: 'u_seller3', name: 'Urban Lifestyle BR', description: 'Moda, hogar y deportes.', color: '#059669', icon: '👟', country: 'BR', plan: 'free', verified: false },
   ];
-  const P = (o) => ({ id: uid('p_'), bids: [], status: 'active', createdAt: now, image: null, ...o });
+  const P = (o) => ({ id: uid('p_'), bids: [], status: 'active', createdAt: now, condition: 'new', ...o });
+  const A = (o) => P({ type: 'auction', ...o });
+  const F = (o) => P({ type: 'fixed', ...o });
   const products = [
-    P({ storeId: 's_tecno', title: 'iPhone 14 Pro 256GB', description: 'Reacondicionado grado A, batería 92%. Incluye cargador.', category: 'electronics', icon: '📱', type: 'auction', startPrice: 300, increment: 5, endsAt: now + 4 * MIN }),
-    P({ storeId: 's_vintage', title: 'Reloj Omega Seamaster 1968', description: 'Automático, funcionando, caja original.', category: 'collectibles', icon: '⌚', type: 'auction', startPrice: 450, increment: 10, endsAt: now + 9 * MIN }),
-    P({ storeId: 's_tecno', title: 'PlayStation 5 + 2 mandos', description: 'Edición disco, como nueva.', category: 'electronics', icon: '🎮', type: 'auction', startPrice: 220, increment: 5, endsAt: now + 25 * MIN }),
-    P({ storeId: 's_vintage', title: 'Cámara Leica M3', description: 'Con lente Summicron 50mm. Coleccionable.', category: 'collectibles', icon: '📷', type: 'auction', startPrice: 900, increment: 20, endsAt: now + 3 * 60 * MIN }),
-    P({ storeId: 's_tecno', title: 'MacBook Air M2', description: '8GB / 256GB, color medianoche.', category: 'electronics', icon: '💻', type: 'fixed', price: 780, stock: 3 }),
-    P({ storeId: 's_tecno', title: 'AirPods Pro 2', description: 'Nuevos, sellados.', category: 'electronics', icon: '🎧', type: 'fixed', price: 185, stock: 10 }),
-    P({ storeId: 's_vintage', title: 'Vinilo Abbey Road 1969', description: 'Primera edición UK.', category: 'collectibles', icon: '💿', type: 'fixed', price: 140, stock: 1 }),
-    P({ storeId: 's_vintage', title: 'Bicicleta clásica Peugeot', description: 'Restaurada, talla M.', category: 'sports', icon: '🚲', type: 'auction', startPrice: 150, increment: 5, endsAt: now + 40 * MIN }),
+    A({ storeId: 's_geneva', title: 'Reloj Omega Seamaster Planet Ocean', description: 'Cronógrafo automático, caja y papeles originales. Revisado por maestro relojero.', category: 'watches', image: 'img/watch.jpg', condition: 'used', startPrice: 1600, increment: 50, endsAt: now + 6 * MIN, featuredUntil: now + 5 * DAY }),
+    A({ storeId: 's_tecno', title: 'Tarjetas gráficas NVIDIA RTX (lote x2)', description: 'Dos GPU de alto rendimiento para renderizado 3D e IA.', category: 'electronics', image: 'img/gpu.jpg', condition: 'used', startPrice: 1200, increment: 25, endsAt: now + 18 * MIN, featuredUntil: now + 3 * DAY }),
+    A({ storeId: 's_tecno', title: 'iPhone 11 Pro 256GB', description: 'Reacondicionado grado A, batería 92%. Incluye cargador.', category: 'electronics', image: 'img/phone.jpg', condition: 'used', startPrice: 300, increment: 5, endsAt: now + 4 * MIN }),
+    A({ storeId: 's_tecno', title: 'PlayStation 5 edición disco', description: 'Como nueva, con 2 mandos.', category: 'electronics', image: 'img/ps5.jpg', condition: 'used', startPrice: 280, increment: 5, endsAt: now + 35 * MIN }),
+    A({ storeId: 's_geneva', title: 'Cámara instantánea Polaroid OneStep 2', description: 'Edición de colección, perfecto estado.', category: 'collectibles', image: 'img/camera.jpg', condition: 'used', startPrice: 60, increment: 2, endsAt: now + 2 * 60 * MIN }),
+    A({ storeId: 's_urban', title: 'Bicicleta fixie clásica', description: 'Cuadro de acero, restaurada, talla M.', category: 'sports', image: 'img/bike.jpg', condition: 'used', startPrice: 150, increment: 5, endsAt: now + 50 * MIN }),
+    A({ storeId: 's_tecno', title: 'Drone DJI Phantom 4', description: 'Cámara 4K, 2 baterías, maleta.', category: 'electronics', image: 'img/drone.jpg', condition: 'used', startPrice: 380, increment: 10, endsAt: now + 5 * 60 * MIN }),
+    F({ storeId: 's_tecno', title: 'MacBook Pro 14" M3', description: '16GB / 512GB, garantía 1 año.', category: 'electronics', image: 'img/macbook.jpg', price: 1690, stock: 3, featuredUntil: now + 6 * DAY }),
+    F({ storeId: 's_tecno', title: 'AirPods (2ª generación)', description: 'Nuevos, sellados.', category: 'electronics', image: 'img/airpods.jpg', price: 99, stock: 25 }),
+    F({ storeId: 's_urban', title: 'Zapatillas Nike Free RN', description: 'Talla 42, nuevas con caja.', category: 'fashion', image: 'img/sneakers.jpg', price: 85, stock: 6 }),
+    F({ storeId: 's_urban', title: 'Sillón tapizado vintage', description: 'Capitoné, color marfil.', category: 'home', image: 'img/chair.jpg', price: 240, stock: 2 }),
+    F({ storeId: 's_geneva', title: 'Colección de vinilos clásicos', description: '20 LP de rock de los 70.', category: 'collectibles', image: 'img/vinyl.jpg', condition: 'used', price: 320, stock: 1 }),
   ];
-  // Some existing bids so auctions look alive
-  const s = { users, stores, products, orders: [], txs: [], notices: [], settings: { commissionPct: 10, withdrawFeePct: 5 }, platform: { commission: 0, withdrawFees: 0 }, rev: 1 };
+  const s = {
+    users, stores, products, orders: [], txs: [], notices: [],
+    settings: { commissionPct: 10, auctionCommissionPct: 8, withdrawFeePct: 5, featuredPrice: 5, planPro: 29, planPremium: 79 },
+    platform: { commission: 0, auctionCommission: 0, withdrawFees: 0, subscriptions: 79 + 29, featured: 20 },
+    rev: 1,
+  };
   const deposit = (u, amt) => s.txs.push({ id: uid('t_'), userId: u, type: 'deposit', amount: amt, at: now - 3600e3, ref: 'Binance Pay' });
-  ['u_buyer1', 'u_buyer2'].forEach((u) => deposit(u, 500));
-  deposit('u_seller1', 120);
-  placeBidRaw(s, products[0].id, 'u_bot1', 305, now - 5 * MIN);
-  placeBidRaw(s, products[1].id, 'u_bot2', 460, now - 4 * MIN);
-  placeBidRaw(s, products[3].id, 'u_bot1', 920, now - 30 * MIN);
+  ['u_buyer1', 'u_buyer2'].forEach((u) => deposit(u, 2500));
+  deposit('u_seller1', 150);
+  placeBidRaw(s, products[0].id, 'u_bot1', 1650, now - 5 * MIN);
+  placeBidRaw(s, products[1].id, 'u_bot1', 1250, now - 9 * MIN);
+  placeBidRaw(s, products[2].id, 'u_bot2', 305, now - 4 * MIN);
+  placeBidRaw(s, products[4].id, 'u_bot2', 62, now - 30 * MIN);
   return s;
 }
+export const isFeatured = (p) => !!(p.featuredUntil && p.featuredUntil > Date.now());
 
 // ---------- persistence + cross-tab sync ----------
 let chan = null;
@@ -94,13 +113,13 @@ export function login(email, password) {
   return { ok: true, user: u };
 }
 export function logout() { sessionStorage.removeItem(SESSION); localStorage.removeItem(SESSION); emit(); }
-export function register({ name, email, password, role, storeName }) {
+export function register({ name, email, password, role, storeName, country }) {
   const r = mutate((s) => {
     if (!name || !email || !password) return { error: 'required' };
     if (s.users.some((x) => x.email.toLowerCase() === email.trim().toLowerCase())) return { error: 'emailTaken' };
     const u = { id: uid('u_'), name, email: email.trim(), password, role, available: 0, held: 0, active: true, createdAt: Date.now() };
     if (role === 'seller') {
-      const st = { id: uid('s_'), ownerId: u.id, name: storeName || name, description: '', color: ['#7c3aed', '#059669', '#db2777', '#0891b2'][s.stores.length % 4], icon: '🏪' };
+      const st = { id: uid('s_'), ownerId: u.id, name: storeName || name, description: '', color: ['#7c3aed', '#059669', '#db2777', '#0891b2'][s.stores.length % 4], icon: '🏪', country: country || 'ES', plan: 'free', verified: false };
       s.stores.push(st); u.storeId = st.id;
     }
     s.users.push(u);
@@ -198,12 +217,13 @@ export function markShipped(orderId, sellerId, tracking) {
   });
 }
 function releaseEscrow(s, o) {
-  const pct = s.settings.commissionPct;
+  const pct = o.kind === 'auction' ? s.settings.auctionCommissionPct : s.settings.commissionPct;
   const fee = round2(o.amount * pct / 100); const net = round2(o.amount - fee);
   const seller = userById(s, o.sellerId);
   seller.available = round2(seller.available + net);
   tx(s, seller.id, 'sale', net, `${o.title} (−${pct}%)`);
-  s.platform.commission = round2(s.platform.commission + fee);
+  if (o.kind === 'auction') s.platform.auctionCommission = round2((s.platform.auctionCommission || 0) + fee);
+  else s.platform.commission = round2(s.platform.commission + fee);
   o.status = 'completed'; o.commission = fee; o.completedAt = Date.now();
   notify(s, seller.id, 'nPaid', { title: o.title, amount: net });
 }
@@ -253,7 +273,11 @@ export function createProduct(userId, data) {
   return mutate((s) => {
     const u = userById(s, userId); if (!u || !u.storeId) return { error: 'notAvailable' };
     if (!data.title) return { error: 'required' };
-    const p = { id: uid('p_'), storeId: u.storeId, title: data.title, description: data.description || '', category: data.category, icon: '📦', image: data.image || null, type: data.type, bids: [], status: 'active', createdAt: Date.now() };
+    const store = s.stores.find((x) => x.id === u.storeId);
+    const plan = store.plan && (!store.planUntil || store.planUntil > Date.now()) ? store.plan : 'free';
+    const activeCount = s.products.filter((x) => x.storeId === u.storeId && x.status === 'active').length;
+    if (activeCount >= PLANS[plan].limit) return { error: 'planLimit', vars: { n: PLANS[plan].limit } };
+    const p = { id: uid('p_'), storeId: u.storeId, title: data.title, description: data.description || '', category: data.category, condition: data.condition || 'new', icon: '📦', image: data.image || null, type: data.type, bids: [], status: 'active', createdAt: Date.now() };
     if (data.type === 'auction') {
       p.startPrice = round2(Number(data.startPrice)); p.increment = round2(Number(data.increment) || 1);
       p.endsAt = Date.now() + Number(data.minutes) * MIN;
@@ -279,7 +303,35 @@ export function removeProduct(productId) {
 export function updateStore(storeId, data) { return mutate((s) => { const st = s.stores.find((x) => x.id === storeId); Object.assign(st, data); }); }
 
 // ---------- admin ----------
-export function setSettings(data) { return mutate((s) => { s.settings.commissionPct = Number(data.commissionPct); s.settings.withdrawFeePct = Number(data.withdrawFeePct); }); }
+export function setSettings(data) { return mutate((s) => { Object.keys(data).forEach((k) => { s.settings[k] = Number(data[k]); }); }); }
+
+// ---------- business model: featured listings + store subscriptions ----------
+export function featureProduct(userId, productId) {
+  return mutate((s) => {
+    const u = userById(s, userId); const p = s.products.find((x) => x.id === productId);
+    if (!p || p.storeId !== u.storeId || p.status !== 'active') return { error: 'notAvailable' };
+    const price = s.settings.featuredPrice;
+    if (u.available < price) return { error: 'noFunds', vars: { need: price } };
+    u.available = round2(u.available - price);
+    tx(s, userId, 'featured', -price, p.title + ' (7d)');
+    p.featuredUntil = Math.max(Date.now(), p.featuredUntil || 0) + 7 * DAY;
+    s.platform.featured = round2((s.platform.featured || 0) + price);
+  });
+}
+export function subscribePlan(userId, plan) {
+  return mutate((s) => {
+    const u = userById(s, userId); const st = s.stores.find((x) => x.id === u.storeId);
+    if (!st || !['pro', 'premium'].includes(plan)) return { error: 'notAvailable' };
+    const price = plan === 'pro' ? s.settings.planPro : s.settings.planPremium;
+    if (u.available < price) return { error: 'noFunds', vars: { need: price } };
+    u.available = round2(u.available - price);
+    tx(s, userId, 'subscription', -price, plan.toUpperCase() + ' · 30d');
+    const from = st.plan === plan ? Math.max(Date.now(), st.planUntil || 0) : Date.now();
+    st.plan = plan; st.planUntil = from + 30 * DAY;
+    if (plan === 'premium') st.verified = true;
+    s.platform.subscriptions = round2((s.platform.subscriptions || 0) + price);
+  });
+}
 export function toggleUser(userId) { return mutate((s) => { const u = userById(s, userId); if (u.role !== 'admin') u.active = !u.active; }); }
 export function markNoticesRead(userId) { return mutate((s) => { s.notices.forEach((n) => { if (n.userId === userId) n.read = true; }); }); }
 
@@ -309,10 +361,10 @@ function relistIfEmpty() {
   const s = load();
   const active = s.products.filter((p) => p.type === 'auction' && p.status === 'active').length;
   if (active >= 3) return;
-  const done = s.products.filter((p) => p.type === 'auction' && p.status !== 'active' && p.status !== 'removed' && ['s_tecno', 's_vintage'].includes(p.storeId) && !p.relisted);
+  const done = s.products.filter((p) => p.type === 'auction' && p.status !== 'active' && p.status !== 'removed' && ['s_tecno', 's_geneva', 's_urban'].includes(p.storeId) && !p.relisted);
   if (!done.length) return;
   mutate((st) => {
     const src = st.products.find((x) => x.id === done[0].id); src.relisted = true;
-    st.products.unshift({ id: uid('p_'), storeId: src.storeId, title: src.title, description: src.description, category: src.category, icon: src.icon, image: src.image, type: 'auction', startPrice: src.startPrice, increment: src.increment, endsAt: Date.now() + (6 + Math.floor(Math.random() * 20)) * MIN, bids: [], status: 'active', createdAt: Date.now() });
+    st.products.unshift({ id: uid('p_'), storeId: src.storeId, title: src.title, description: src.description, category: src.category, condition: src.condition, icon: src.icon, image: src.image, type: 'auction', startPrice: src.startPrice, increment: src.increment, endsAt: Date.now() + (6 + Math.floor(Math.random() * 20)) * MIN, bids: [], status: 'active', createdAt: Date.now() });
   });
 }
